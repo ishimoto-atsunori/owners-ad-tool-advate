@@ -699,14 +699,32 @@ async function jsonpRetry(url, tries, ms){
    GAS側は doPost の e.postData.contents で受信。
    POSTが通らない環境ではJSONP GET（?type=testplanwrite&payload=...）へ自動フォールバック。
 ============================================================ */
+/* ▼更新・書き込み用の合言葉。このブラウザにだけ覚えさせる（このファイルには書かない） */
+const WRITE_KEY_STORE = "owners_write_key";
+function getWriteKey(){
+  let k = "";
+  try{ k = localStorage.getItem(WRITE_KEY_STORE) || ""; }catch(e){}
+  if(!k){
+    k = (window.prompt("更新・書き込み用の合言葉を入れてください（管理者から聞いたもの）") || "").trim();
+    if(k){ try{ localStorage.setItem(WRITE_KEY_STORE, k); }catch(e){} }
+  }
+  return k;
+}
+function checkWriteKeyResult(res){
+  // 合言葉が合わなかったときは、覚えたものを消す（次に押したとき、もう一度聞く）
+  if(res && res.needKey){ try{ localStorage.removeItem(WRITE_KEY_STORE); }catch(e){} }
+  return res;
+}
+
 async function postTestPlanWrite(body){
+  body = Object.assign({}, body, { key: getWriteKey() });
   try{
     const res = await fetch(API, { method:"POST", headers:{"Content-Type":"text/plain;charset=utf-8"}, body: JSON.stringify(body) });
     if(!res.ok) throw new Error("HTTP "+res.status);
-    return await res.json();
+    return checkWriteKeyResult(await res.json());
   }catch(e){
     console.warn("[OWNER'S] testplan POST失敗→JSONPフォールバック:", e.message);
-    return await jsonp(API + "?type=testplanwrite&payload=" + encodeURIComponent(JSON.stringify(body)) + "&_=" + Date.now(), 28000);
+    return checkWriteKeyResult(await jsonp(API + "?type=testplanwrite&payload=" + encodeURIComponent(JSON.stringify(body)) + "&_=" + Date.now(), 28000));
   }
 }
 
@@ -716,13 +734,14 @@ async function postTestPlanWrite(body){
    （?type=tagwrite&payload=...）へ自動フォールバック。
 ============================================================ */
 async function postTagWrite(body){
+  body = Object.assign({}, body, { key: getWriteKey() });
   try{
     const res = await fetch(API, { method:"POST", headers:{"Content-Type":"text/plain;charset=utf-8"}, body: JSON.stringify(body) });
     if(!res.ok) throw new Error("HTTP "+res.status);
-    return await res.json();
+    return checkWriteKeyResult(await res.json());
   }catch(e){
     console.warn("[OWNER'S] tag POST失敗→JSONPフォールバック:", e.message);
-    return await jsonp(API + "?type=tagwrite&payload=" + encodeURIComponent(JSON.stringify(body)) + "&_=" + Date.now(), 28000);
+    return checkWriteKeyResult(await jsonp(API + "?type=tagwrite&payload=" + encodeURIComponent(JSON.stringify(body)) + "&_=" + Date.now(), 28000));
   }
 }
 
@@ -2684,7 +2703,8 @@ function App(){
     if(running) return;
     setRunning(true); setRunMsg("");
     try{
-      const res = await jsonp(URL_RUN, 240000); // updateAll 実行（最大4分待つ）
+      const res = checkWriteKeyResult(await jsonp(URL_RUN + "&key=" + encodeURIComponent(getWriteKey()), 240000)); // updateAll 実行（最大4分待つ）
+      if(res && res.needKey){ setRunMsg(res.error || "合言葉がちがいます。もう一度押して、入れ直してください。"); return; }
       if(!res || res.ran!==true) throw new Error("run NG");
       await load(); // 完了後に type=summary / type=history を再取得（画面・最終更新を更新）
     }catch(e){
